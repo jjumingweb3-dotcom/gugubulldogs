@@ -11,7 +11,8 @@ import {
   Search, 
   Check, 
   ShieldAlert, 
-  X 
+  X,
+  VideoOff 
 } from 'lucide-react';
 import { formatDate, getBulldogsResult, getDisplayTitle, getKstComponents } from '@/lib/utils';
 
@@ -453,10 +454,14 @@ export default function TournamentSummaryView({
                               <img 
                                 src={video.thumbnail_url} 
                                 alt={video.title}
-                                className="w-full h-full object-cover group-hover:scale-105 transition-transform" 
+                                className={`w-full h-full object-cover group-hover:scale-105 transition-transform ${video.is_video_deleted ? 'grayscale-[35%] opacity-85' : ''}`} 
                               />
                               <div className="absolute inset-0 bg-black/10 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                                <Play className="w-3.5 h-3.5 text-white fill-current" />
+                                {video.is_video_deleted ? (
+                                  <VideoOff className="w-3.5 h-3.5 text-red-500" />
+                                ) : (
+                                  <Play className="w-3.5 h-3.5 text-white fill-current" />
+                                )}
                               </div>
                             </div>
 
@@ -470,6 +475,12 @@ export default function TournamentSummaryView({
                                   <span className="flex items-center gap-1">
                                     <Users className="w-3 h-3 text-slate-400" />
                                     <span>vs <strong className="text-slate-700 font-semibold">{video.opponent}</strong></span>
+                                  </span>
+                                )}
+                                {video.is_video_deleted && (
+                                  <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-red-50 text-red-600 border border-red-200 shrink-0 flex items-center gap-0.5">
+                                    <VideoOff className="w-2.5 h-2.5" />
+                                    영상 삭제
                                   </span>
                                 )}
                               </div>

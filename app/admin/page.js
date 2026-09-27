@@ -2,7 +2,7 @@
  
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { Home, LogOut, ShieldAlert, CheckCircle, AlertTriangle, Save, Loader2, Plus, X, RefreshCw, BarChart3, Radio, Trash2, Copy, ExternalLink } from 'lucide-react';
+import { Home, LogOut, ShieldAlert, CheckCircle, AlertTriangle, Save, Loader2, Plus, X, RefreshCw, BarChart3, Radio, Trash2, Copy, ExternalLink, VideoOff, Search } from 'lucide-react';
 import { formatDateInput } from '@/lib/utils';
  
 export default function AdminPage() {
@@ -15,6 +15,8 @@ export default function AdminPage() {
   const [savingId, setSavingId] = useState(null);
   const [message, setMessage] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [editorSearch, setEditorSearch] = useState('');
+  const [editorStatusFilter, setEditorStatusFilter] = useState('all'); // 'all' | 'active' | 'deleted'
  
   // Visitor stats states
   const [stats, setStats] = useState(null);
@@ -49,7 +51,8 @@ export default function AdminPage() {
     away_team: '구구불독스',
     home_score: '',
     away_score: '',
-    win_team: ''
+    win_team: '',
+    is_video_deleted: false
   }));
 
   // Crawl targets management states
@@ -401,7 +404,8 @@ export default function AdminPage() {
           away_team: '구구불독스',
           home_score: '',
           away_score: '',
-          win_team: ''
+          win_team: '',
+          is_video_deleted: false
         });
         setNewVideoBulldogsPos('away');
         // Refresh videos list
@@ -440,7 +444,8 @@ export default function AdminPage() {
           home_score: video.home_score === '' || video.home_score === null || video.home_score === undefined ? null : Number(video.home_score),
           away_score: video.away_score === '' || video.away_score === null || video.away_score === undefined ? null : Number(video.away_score),
           win_team: video.win_team,
-          published_at: video.published_at
+          published_at: video.published_at,
+          is_video_deleted: !!video.is_video_deleted
         })
       });
 
@@ -676,7 +681,20 @@ export default function AdminPage() {
     );
   };
 
-  const filteredVideos = videos;
+  const filteredVideos = videos.filter(v => {
+    if (editorStatusFilter === 'deleted' && !v.is_video_deleted) return false;
+    if (editorStatusFilter === 'active' && v.is_video_deleted) return false;
+    if (editorSearch.trim()) {
+      const q = editorSearch.toLowerCase().trim();
+      const matchTitle = v.title?.toLowerCase().includes(q);
+      const matchOpponent = v.opponent?.toLowerCase().includes(q);
+      const matchTournament = v.tournament?.toLowerCase().includes(q);
+      if (!matchTitle && !matchOpponent && !matchTournament) return false;
+    }
+    return true;
+  });
+
+  const deletedCount = videos.filter(v => v.is_video_deleted).length;
 
   // Get unique opponent teams from all videos for autocomplete
   const existingOpponents = Array.from(
@@ -892,61 +910,154 @@ CREATE POLICY "Allow public read access to crawl_targets" ON crawl_targets FOR S
   };
 
   const renderVideoEditorWorkspace = () => {
-    return filteredVideos.length > 0 ? (
+    return (
       <div className="space-y-4">
-        {filteredVideos.map((video) => {
-          const isSaving = savingId === video.id;
-
-          return (
-            <div 
-              key={video.id} 
-              className="glass-card p-5 rounded-3xl border border-gray-700/50 flex flex-col md:flex-row gap-5 items-start"
+        {/* Editor Search & Status Filter Bar */}
+        <div className="glass-card p-4 rounded-2xl border border-gray-700/50 flex flex-col sm:flex-row gap-3 items-center justify-between">
+          <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
+            <button
+              type="button"
+              onClick={() => setEditorStatusFilter('all')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                editorStatusFilter === 'all'
+                  ? 'bg-primary text-dark-bg shadow-sm'
+                  : 'text-gray-400 hover:text-gray-200 bg-gray-900/60'
+              }`}
             >
-              {/* Aspect ratio video thumbnail */}
-              <a 
-                href={video.url} 
-                target="_blank" 
-                rel="noopener noreferrer" 
-                className="relative aspect-video w-full md:w-56 rounded-2xl overflow-hidden shrink-0 bg-gray-900 group block cursor-pointer"
-                title="원본 영상 보기 (새 창)"
-              >
-                <img 
-                  src={video.thumbnail_url} 
-                  alt="" 
-                  className="object-cover w-full h-full group-hover:scale-105 transition-transform duration-305"
-                />
-                <div className="absolute top-2 left-2 px-2 py-0.5 rounded text-[10px] font-bold bg-black/60 border border-gray-700 uppercase">
-                  {video.source}
-                </div>
-                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
-                  <div className="w-10 h-10 rounded-full bg-primary flex items-center justify-center text-dark-bg shadow-lg transform scale-90 group-hover:scale-100 transition-transform duration-300">
-                    <ExternalLink className="w-5 h-5" />
-                  </div>
-                </div>
-              </a>
+              전체 ({videos.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditorStatusFilter('active')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                editorStatusFilter === 'active'
+                  ? 'bg-primary text-dark-bg shadow-sm'
+                  : 'text-gray-400 hover:text-gray-200 bg-gray-900/60'
+              }`}
+            >
+              정상 영상 ({videos.length - deletedCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditorStatusFilter('deleted')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                editorStatusFilter === 'deleted'
+                  ? 'bg-red-600 text-white shadow-sm'
+                  : 'text-red-400 hover:text-red-300 bg-red-955/20 border border-red-500/20'
+              }`}
+            >
+              <VideoOff className="w-3 h-3" />
+              영상 삭제됨 ({deletedCount})
+            </button>
+          </div>
 
-              {/* Form fields for metadata editing */}
-              <div className="flex-grow w-full space-y-4">
-                {/* Title input */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <label className="text-[10px] uppercase tracking-wider text-gray-400 font-bold">영상 제목</label>
-                    <a 
-                      href={video.url} 
-                      target="_blank" 
-                      rel="noopener noreferrer"
-                      className="text-xs text-primary hover:text-primary-hover flex items-center gap-1 font-semibold transition-colors duration-200 cursor-pointer"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" /> 영상 바로가기
-                    </a>
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
+            <input
+              type="text"
+              placeholder="제목, 상대팀, 대회 검색..."
+              value={editorSearch}
+              onChange={(e) => setEditorSearch(e.target.value)}
+              className="w-full pl-8 pr-3 py-1.5 bg-gray-955 border border-gray-750 rounded-xl text-xs text-gray-200 placeholder-gray-500 outline-none focus:border-primary/20"
+            />
+            {editorSearch && (
+              <button
+                type="button"
+                onClick={() => setEditorSearch('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 text-xs"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        </div>
+
+        {filteredVideos.length > 0 ? (
+          <div className="space-y-4">
+            {filteredVideos.map((video) => {
+              const isSaving = savingId === video.id;
+
+              return (
+                <div 
+                  key={video.id} 
+                  className={`glass-card p-5 rounded-3xl border flex flex-col md:flex-row gap-5 items-start transition-colors ${
+                    video.is_video_deleted ? 'border-red-500/30 bg-red-955/5' : 'border-gray-700/50'
+                  }`}
+                >
+                  {/* Aspect ratio video thumbnail */}
+                  <div className="relative aspect-video w-full md:w-56 rounded-2xl overflow-hidden shrink-0 bg-gray-900 group block">
+                    <img 
+                      src={video.thumbnail_url} 
+                      alt="" 
+                      className={`object-cover w-full h-full group-hover:scale-105 transition-transform duration-305 ${
+                        video.is_video_deleted ? 'grayscale-[35%] opacity-80' : ''
+                      }`}
+                    />
+                    <div className="absolute top-2 left-2 px-2 py-0.5 rounded text-[10px] font-bold bg-black/60 border border-gray-700 uppercase">
+                      {video.source}
+                    </div>
+                    {video.is_video_deleted && (
+                      <div className="absolute top-2 right-2 px-2 py-0.5 rounded text-[10px] font-black bg-red-600 text-white flex items-center gap-1 shadow-md">
+                        <VideoOff className="w-3 h-3" />
+                        영상 삭제
+                      </div>
+                    )}
+                    {!video.is_video_deleted ? (
+                      <a 
+                        href={video.url} 
+                        target="_blank" 
+                        rel="noopener noreferrer" 
+                        className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center cursor-pointer"
+                        title="원본 영상 보기 (새 창)"
+                      >
+                        <div className="w-10 h-10 rounded-full bg-primary flex items-center justify-center text-dark-bg shadow-lg transform scale-90 group-hover:scale-100 transition-transform duration-300">
+                          <ExternalLink className="w-5 h-5" />
+                        </div>
+                      </a>
+                    ) : (
+                      <div className="absolute inset-0 bg-black/30 flex items-center justify-center pointer-events-none">
+                        <span className="text-[11px] font-bold text-red-300 bg-black/70 px-2 py-1 rounded-lg">
+                          영상 삭제 처리됨
+                        </span>
+                      </div>
+                    )}
                   </div>
-                  <input
-                    type="text"
-                    value={video.title || ''}
-                    onChange={(e) => handleInputChange(video.id, 'title', e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-gray-955 border border-gray-750 rounded-xl text-sm text-gray-200 outline-none focus:border-primary/20 transition-colors"
-                  />
-                </div>
+
+                  {/* Form fields for metadata editing */}
+                  <div className="flex-grow w-full space-y-4">
+                    {/* Title input */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <label className="text-[10px] uppercase tracking-wider text-gray-400 font-bold">영상 제목</label>
+                          {video.is_video_deleted && (
+                            <span className="text-[10px] font-bold text-red-400 bg-red-950/40 border border-red-500/20 px-1.5 py-0.2 rounded">
+                              [영상 삭제됨]
+                            </span>
+                          )}
+                        </div>
+                        {video.is_video_deleted ? (
+                          <span className="text-xs text-gray-500 flex items-center gap-1 font-semibold line-through">
+                            <VideoOff className="w-3.5 h-3.5 text-red-400" /> 영상 링크 차단됨
+                          </span>
+                        ) : (
+                          <a 
+                            href={video.url} 
+                            target="_blank" 
+                            rel="noopener noreferrer"
+                            className="text-xs text-primary hover:text-primary-hover flex items-center gap-1 font-semibold transition-colors duration-200 cursor-pointer"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" /> 영상 바로가기
+                          </a>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={video.title || ''}
+                        onChange={(e) => handleInputChange(video.id, 'title', e.target.value)}
+                        className="w-full px-3.5 py-2.5 bg-gray-955 border border-gray-750 rounded-xl text-sm text-gray-200 outline-none focus:border-primary/20 transition-colors"
+                      />
+                    </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {/* Team select dropdown */}
@@ -998,6 +1109,34 @@ CREATE POLICY "Allow public read access to crawl_targets" ON crawl_targets FOR S
                       className="w-full px-3 py-2.5 bg-gray-955 border border-gray-750 rounded-xl text-xs md:text-sm text-gray-100 outline-none focus:border-primary/20"
                     />
                   </div>
+                </div>
+
+                {/* Video status / deleted toggle */}
+                <div className={`p-3.5 rounded-2xl border transition-all ${
+                  video.is_video_deleted 
+                    ? 'bg-red-955/25 border-red-500/40 text-red-300' 
+                    : 'bg-gray-900 border-gray-800 text-gray-300'
+                }`}>
+                  <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={!!video.is_video_deleted}
+                      onChange={(e) => handleInputChange(video.id, 'is_video_deleted', e.target.checked)}
+                      className="w-4 h-4 rounded border-gray-750 text-red-600 focus:ring-red-500 bg-gray-955 cursor-pointer accent-red-600"
+                    />
+                    <span className="text-xs md:text-sm font-bold flex items-center gap-1.5">
+                      <VideoOff className="w-4 h-4 text-red-400" />
+                      영상 삭제됨으로 표시 (원본 영상 삭제)
+                    </span>
+                    {video.is_video_deleted && (
+                      <span className="ml-auto px-2 py-0.5 rounded text-[10px] font-black bg-red-600 text-white">
+                        영상 링크 차단됨
+                      </span>
+                    )}
+                  </label>
+                  <p className="text-[11px] text-gray-400 mt-1 pl-6.5 leading-relaxed">
+                    체크 시 메인 플레이북 화면에서 영상 링크 이동이 차단되고 <strong>&apos;영상 삭제됨&apos;</strong> 배지가 표시되며 점수 경과만 조회됩니다.
+                  </p>
                 </div>
 
                 {/* Score results row */}
@@ -1125,10 +1264,14 @@ CREATE POLICY "Allow public read access to crawl_targets" ON crawl_targets FOR S
     ) : (
       <div className="w-full py-20 bg-gray-900 border border-gray-800 rounded-3xl flex flex-col items-center justify-center text-center p-6 space-y-2">
         <CheckCircle className="w-10 h-10 text-primary opacity-50" />
-        <h4 className="text-sm font-bold text-gray-400">경기 영상이 없습니다</h4>
-        <p className="text-xs text-gray-400">등록된 영상이 존재하지 않습니다.</p>
+        <h4 className="text-sm font-bold text-gray-400">조건에 맞는 경기 영상이 없습니다</h4>
+        <p className="text-xs text-gray-400">
+          {editorStatusFilter === 'deleted' ? '영상 삭제 처리된 경기가 없습니다.' : '검색어나 상태 필터를 확인해 주세요.'}
+        </p>
       </div>
-    );
+    )}
+  </div>
+);
   };
 
   // Login Form render
@@ -1595,6 +1738,15 @@ CREATE POLICY "Allow public read access to crawl_targets" ON crawl_targets FOR S
                         )}
                       </div>
 
+                      {diagnostics.diagnostics.videosTable?.success && diagnostics.diagnostics.videosTable?.hasDeletedCol === false && (
+                        <div className="bg-amber-955/20 p-2.5 rounded-lg border border-amber-500/20 text-amber-300 text-xs space-y-1">
+                          <div><strong>안내:</strong> Supabase videos 테이블에 <code>is_video_deleted</code> 컬럼이 아직 없습니다. Supabase SQL Editor에서 아래 쿼리를 1회 실행하시면 삭제 여부가 DB에 영구 보존됩니다:</div>
+                          <code className="block p-1.5 bg-black/40 rounded text-[10px] text-amber-200 select-all font-mono">
+                            ALTER TABLE videos ADD COLUMN IF NOT EXISTS is_video_deleted BOOLEAN DEFAULT false;
+                          </code>
+                        </div>
+                      )}
+
                        <div className="flex items-center gap-1.5">
                         <span>대회(tournaments) 테이블 상태:</span>
                         {diagnostics.diagnostics.tournamentsTable?.success ? (
@@ -1819,6 +1971,34 @@ ALTER TABLE tournaments DISABLE ROW LEVEL SECURITY;`}
                   ))}
                 </select>
               </div>
+            </div>
+
+            {/* Video deleted toggle for new video */}
+            <div className={`p-3.5 rounded-2xl border transition-all ${
+              newVideo.is_video_deleted 
+                ? 'bg-red-955/25 border-red-500/40 text-red-300' 
+                : 'bg-gray-900 border-gray-700 text-gray-300'
+            }`}>
+              <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={!!newVideo.is_video_deleted}
+                  onChange={(e) => handleNewVideoInputChange('is_video_deleted', e.target.checked)}
+                  className="w-4 h-4 rounded border-gray-700 text-red-600 focus:ring-red-500 bg-gray-950 cursor-pointer accent-red-600"
+                />
+                <span className="text-xs md:text-sm font-bold flex items-center gap-1.5">
+                  <VideoOff className="w-4 h-4 text-red-400" />
+                  영상 삭제됨으로 등록 (원본 영상 없음/삭제)
+                </span>
+                {newVideo.is_video_deleted && (
+                  <span className="ml-auto px-2 py-0.5 rounded text-[10px] font-black bg-red-600 text-white">
+                    영상 링크 차단됨
+                  </span>
+                )}
+              </label>
+              <p className="text-[11px] text-gray-400 mt-1 pl-6.5 leading-relaxed">
+                체크 시 영상 링크 이동이 차단되고 점수 경과만 제공됩니다. (예: 영상이 삭제된 경기 결과를 기록할 때)
+              </p>
             </div>
 
             {/* Score and Opponent inputs for new video */}

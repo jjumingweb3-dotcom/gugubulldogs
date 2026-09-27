@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Calendar, Trophy, Users, ExternalLink, Play } from 'lucide-react';
+import { X, Calendar, Trophy, Users, ExternalLink, Play, VideoOff } from 'lucide-react';
 import { getDisplayTitle, formatDateFull, getBulldogsResult } from '@/lib/utils';
 
 export default function VideoDetailModal({ video, onClose }) {
@@ -82,20 +82,30 @@ export default function VideoDetailModal({ video, onClose }) {
           <img 
             src={video.thumbnail_url} 
             alt={video.title}
-            className="object-cover w-full h-full"
+            className={`object-cover w-full h-full ${video.is_video_deleted ? 'grayscale-[35%] opacity-80' : ''}`}
           />
           <div className="absolute inset-0 bg-gradient-to-t from-dark-bg via-transparent to-transparent" />
           
-          <div className="absolute inset-0 flex items-center justify-center">
-            <a 
-              href={video.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="bg-primary hover:bg-primary-hover text-dark-bg p-4 rounded-full shadow-2xl transition-transform duration-300 hover:scale-110 flex items-center justify-center"
-            >
-              <Play className="w-8 h-8 fill-current ml-1" />
-            </a>
-          </div>
+          {video.is_video_deleted ? (
+            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/60 backdrop-blur-[2px] p-4 text-center">
+              <div className="w-14 h-14 rounded-full bg-red-950/80 border border-red-500/40 text-red-400 mb-2 flex items-center justify-center shadow-xl">
+                <VideoOff className="w-7 h-7" />
+              </div>
+              <span className="text-sm md:text-base font-extrabold text-red-200">원본 영상이 삭제된 경기입니다</span>
+              <span className="text-xs text-gray-400 mt-1 max-w-xs">외부 영상 링크가 차단되었으며 점수 및 경기 결과만 조회하실 수 있습니다.</span>
+            </div>
+          ) : (
+            <div className="absolute inset-0 flex items-center justify-center">
+              <a 
+                href={video.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="bg-primary hover:bg-primary-hover text-dark-bg p-4 rounded-full shadow-2xl transition-transform duration-300 hover:scale-110 flex items-center justify-center"
+              >
+                <Play className="w-8 h-8 fill-current ml-1" />
+              </a>
+            </div>
+          )}
         </div>
 
         {/* Metadata and Details */}
@@ -201,20 +211,27 @@ export default function VideoDetailModal({ video, onClose }) {
             </div>
           </div>
 
-          {/* CTA Link Button */}
-          <a
-            href={video.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`w-full py-4 px-6 rounded-2xl font-bold flex items-center justify-center gap-2 shadow-lg transition-all duration-300 transform active:scale-[0.98] ${
-              video.source === 'youtube'
-                ? 'bg-red-600 hover:bg-red-700 text-white shadow-red-950/20'
-                : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-950/20'
-            }`}
-          >
-            <span>{video.source === 'youtube' ? 'YouTube 앱에서 열기' : 'SOOP 앱에서 열기'}</span>
-            <ExternalLink className="w-4 h-4" />
-          </a>
+          {/* CTA Link Button or Deleted Video Block */}
+          {video.is_video_deleted ? (
+            <div className="w-full py-4 px-6 rounded-2xl font-bold flex items-center justify-center gap-2 bg-gray-800/90 text-gray-400 border border-gray-700/80 cursor-default select-none shadow-inner">
+              <VideoOff className="w-4 h-4 text-red-400 shrink-0" />
+              <span className="text-xs sm:text-sm">영상 삭제됨 · 외부 영상 링크 차단</span>
+            </div>
+          ) : (
+            <a
+              href={video.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`w-full py-4 px-6 rounded-2xl font-bold flex items-center justify-center gap-2 shadow-lg transition-all duration-300 transform active:scale-[0.98] ${
+                video.source === 'youtube'
+                  ? 'bg-red-600 hover:bg-red-700 text-white shadow-red-950/20'
+                  : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-950/20'
+              }`}
+            >
+              <span>{video.source === 'youtube' ? 'YouTube 앱에서 열기' : 'SOOP 앱에서 열기'}</span>
+              <ExternalLink className="w-4 h-4" />
+            </a>
+          )}
         </div>
       </div>
     </div>

@@ -47,7 +47,8 @@ export async function POST(request) {
       if (error) {
         diagnostics.videosTable = { success: false, error: error.message, code: error.code };
       } else {
-        diagnostics.videosTable = { success: true, count: data.length };
+        const hasDeletedCol = data && data[0] ? 'is_video_deleted' in data[0] : false;
+        diagnostics.videosTable = { success: true, count: data.length, hasDeletedCol };
       }
     } catch (e) {
       diagnostics.videosTable = { success: false, error: e.message };

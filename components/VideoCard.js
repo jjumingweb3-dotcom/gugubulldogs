@@ -1,5 +1,5 @@
 import React from 'react';
-import { Calendar, Trophy, Users, Play } from 'lucide-react';
+import { Calendar, Trophy, Users, Play, VideoOff, FileText } from 'lucide-react';
 import { getDisplayTitle, formatDate, getBulldogsResult } from '@/lib/utils';
 
 export default function VideoCard({ video, onClick }) {
@@ -35,19 +35,36 @@ export default function VideoCard({ video, onClick }) {
         <img 
           src={video.thumbnail_url || '/placeholder-baseball.jpg'} 
           alt={video.title}
-          className="object-cover w-full h-full transform transition-transform duration-500 group-hover:scale-105"
+          className={`object-cover w-full h-full transform transition-transform duration-500 group-hover:scale-105 ${video.is_video_deleted ? 'grayscale-[35%] opacity-90' : ''}`}
           loading="lazy"
         />
         
-        {/* Dark overlay on hover */}
-        <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
-          <div className="bg-primary/95 text-dark-bg p-3 rounded-full shadow-lg transform scale-90 group-hover:scale-100 transition-transform duration-300">
-            <Play className="w-6 h-6 fill-current" />
+        {/* Hover overlay: Play vs Score Inspection */}
+        {video.is_video_deleted ? (
+          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
+            <div className="bg-slate-900/95 text-white px-3.5 py-2 rounded-xl shadow-lg transform scale-95 group-hover:scale-100 transition-transform duration-300 flex items-center gap-2 border border-slate-700">
+              <FileText className="w-4 h-4 text-primary" />
+              <span className="text-xs font-bold">점수 경과 보기</span>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
+            <div className="bg-primary/95 text-dark-bg p-3 rounded-full shadow-lg transform scale-90 group-hover:scale-100 transition-transform duration-300">
+              <Play className="w-6 h-6 fill-current" />
+            </div>
+          </div>
+        )}
+
+        {/* Deleted Video Tag */}
+        {video.is_video_deleted && (
+          <div className="absolute top-3 right-3 flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-red-600/90 text-white shadow-md backdrop-blur-xs">
+            <VideoOff className="w-3.5 h-3.5" />
+            <span>영상 삭제됨</span>
+          </div>
+        )}
 
         {/* Source Logo Overlay */}
-        <div className="absolute bottom-3 right-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold shadow-md backdrop-blur-md border">
+        <div className={`absolute bottom-3 right-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold shadow-md backdrop-blur-md border ${video.is_video_deleted ? 'opacity-60' : ''}`}>
           {video.source === 'youtube' ? (
             <div className="flex items-center gap-1 text-red-500 bg-red-950/70 border-red-500/30 px-2 py-0.5 rounded-full">
               <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"></span>
@@ -138,6 +155,13 @@ export default function VideoCard({ video, onClick }) {
                   </span>
                 </div>
               )}
+            </div>
+          )}
+
+          {video.is_video_deleted && (
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-red-400 bg-red-950/40 border border-red-500/20 px-2.5 py-1 rounded-xl w-fit">
+              <VideoOff className="w-3.5 h-3.5 shrink-0" />
+              <span>영상 삭제됨 · 점수 경과만 제공</span>
             </div>
           )}
         </div>
