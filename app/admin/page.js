@@ -257,7 +257,12 @@ export default function AdminPage() {
       const res = await fetch(`/api/cron?date=${encodeURIComponent(syncDate)}`);
       const data = await res.json();
       if (res.ok && data.success) {
+        const failedList = Array.isArray(data.failedChannels) ? data.failedChannels : [];
         setMessage(data.message || '업데이트가 완료되었습니다.');
+        if (failedList.length > 0) {
+          const failedNames = failedList.map((c) => `${c.platform.toUpperCase()}(${c.target_id})`).join(', ');
+          setError(`일부 채널 동기화 실패: ${failedNames}`);
+        }
         if (savedPassword) {
           handleLogin(savedPassword);
         }
@@ -770,12 +775,12 @@ CREATE POLICY "Allow public read access to crawl_targets" ON crawl_targets FOR S
             
             <div className="space-y-1">
               <label className="text-[10px] uppercase tracking-wider text-gray-400 font-bold">
-                {newTarget.platform === 'youtube' ? '채널 URL, @핸들 또는 채널 ID' : 'BJ ID (예: pik7688)'}
+                {newTarget.platform === 'youtube' ? '채널 URL, @핸들 또는 채널 ID' : 'BJ ID 또는 SOOP 방송국 URL'}
               </label>
               <input
                 type="text"
                 required
-                placeholder={newTarget.platform === 'youtube' ? '예: https://www.youtube.com/@... 또는 @핸들' : 'soop 아이디'}
+                placeholder={newTarget.platform === 'youtube' ? '예: https://www.youtube.com/@... 또는 @핸들' : '예: pik7688 또는 https://www.sooplive.com/station/pik7688'}
                 value={newTarget.target_id}
                 onChange={(e) => setNewTarget(prev => ({ ...prev, target_id: e.target.value }))}
                 className="w-full px-3.5 py-2.5 bg-gray-955 border border-gray-750 rounded-xl text-xs md:text-sm text-gray-200 outline-none focus:border-primary/20"
@@ -858,9 +863,11 @@ CREATE POLICY "Allow public read access to crawl_targets" ON crawl_targets FOR S
                       <td className="p-4 font-mono font-bold text-gray-200">
                         {target.platform === 'youtube' ? (
                           <a
-                            href={target.target_id.startsWith('UC') 
-                              ? `https://youtube.com/channel/${target.target_id}` 
-                              : `https://youtube.com/${target.target_id}`}
+                            href={target.target_id.startsWith('http')
+                              ? target.target_id
+                              : target.target_id.startsWith('UC')
+                                ? `https://youtube.com/channel/${target.target_id}`
+                                : `https://youtube.com/${target.target_id.startsWith('@') ? target.target_id : '@' + target.target_id}`}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="hover:underline hover:text-primary transition-all flex items-center gap-1.5"
@@ -869,7 +876,9 @@ CREATE POLICY "Allow public read access to crawl_targets" ON crawl_targets FOR S
                           </a>
                         ) : (
                           <a
-                            href={`https://vod.sooplive.co.kr/channel/${target.target_id}`}
+                            href={target.target_id.startsWith('http')
+                              ? target.target_id
+                              : `https://www.sooplive.com/station/${target.target_id}`}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="hover:underline hover:text-primary transition-all flex items-center gap-1.5"
@@ -1904,7 +1913,7 @@ ALTER TABLE tournaments DISABLE ROW LEVEL SECURITY;`}
                 <label className="text-[10px] uppercase tracking-wider text-gray-500 font-bold">영상 주소 (URL)</label>
                 <input
                   type="text"
-                  placeholder="예: https://www.youtube.com/watch?v=... 또는 https://vod.sooplive.co.kr/player/..."
+                  placeholder="예: https://www.youtube.com/watch?v=... 또는 https://vod.sooplive.com/player/..."
                   value={newVideo.url}
                   onChange={(e) => handleNewVideoInputChange('url', e.target.value)}
                   className="w-full px-3 py-2 bg-gray-950 border border-gray-700 rounded-xl text-xs md:text-sm text-gray-300 outline-none focus:border-primary/20"

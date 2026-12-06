@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import { addVideos, getCrawlTargets } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
@@ -71,28 +72,66 @@ function parseYouTubeRss(xmlText, teamDivision, cutoffDate = CUTOFF_DATE) {
   return videos;
 }
 
-// Parse SOOP VOD API reg_date in KST to ISO string
+// Parse SOOP VOD API reg_date in KST to Date object
 function parseSoopDate(dateStr) {
   // dateStr format is 'YYYY-MM-DD HH:mm:ss' (KST)
+  if (!dateStr) return null;
   try {
-    const formattedStr = dateStr.replace(' ', 'T') + '+09:00';
-    return new Date(formattedStr);
+    const formattedStr = String(dateStr).trim().replace(' ', 'T') + '+09:00';
+    const parsed = new Date(formattedStr);
+    return isNaN(parsed.getTime()) ? null : parsed;
   } catch (e) {
-    return new Date();
+    return null;
   }
+}
+
+// Clean and extract BJ ID from any SOOP / AfreecaTV URL or plain ID
+function normalizeSoopTarget(input) {
+  if (!input) return '';
+  const str = String(input).trim();
+  if (!str) return '';
+
+  if (
+    str.includes('sooplive.') ||
+    str.includes('afreecatv.') ||
+    str.startsWith('http://') ||
+    str.startsWith('https://')
+  ) {
+    try {
+      const urlObj = new URL(str.startsWith('http') ? str : `https://${str}`);
+      const segments = urlObj.pathname.split('/').filter(Boolean);
+      if (segments.length > 0) {
+        // Handle /station/{bjId}, /channel/{bjId}, /api/{bjId}
+        if ((segments[0] === 'station' || segments[0] === 'channel' || segments[0] === 'api') && segments[1]) {
+          return segments[1].replace(/^@/, '');
+        }
+        // Handle ch.sooplive.com/{bjId}, bj.afreecatv.com/{bjId}, play.sooplive.com/{bjId}/...
+        if (!['player', 'vods', 'vod', 'catch', 'live'].includes(segments[0])) {
+          return segments[0].replace(/^@/, '');
+        }
+      }
+    } catch (e) {
+      console.error('Error parsing SOOP URL:', str, e);
+    }
+  }
+
+  return str.replace(/^@/, '').replace(/\/+$/, '');
 }
 
 // Parse SOOP VOD API payload
 function parseSoopVods(vodArray, bjId, teamDivision, cutoffDate = CUTOFF_DATE) {
   const videos = [];
-  
+
   if (!Array.isArray(vodArray)) return videos;
 
   for (const item of vodArray) {
     const titleNo = item.title_no;
     const title = item.title_name;
+    if (!titleNo || !title) continue;
+
     const regDate = item.reg_date;
     const publishedAt = parseSoopDate(regDate);
+    if (!publishedAt) continue;
 
     // Apply date filter
     if (publishedAt < cutoffDate) {
@@ -101,8 +140,8 @@ function parseSoopVods(vodArray, bjId, teamDivision, cutoffDate = CUTOFF_DATE) {
 
     let thumbUrl = '';
     if (item.ucc && item.ucc.thumb) {
-      thumbUrl = item.ucc.thumb.startsWith('//') 
-        ? `https:${item.ucc.thumb}` 
+      thumbUrl = item.ucc.thumb.startsWith('//')
+        ? `https:${item.ucc.thumb}`
         : item.ucc.thumb;
     }
 
@@ -112,10 +151,10 @@ function parseSoopVods(vodArray, bjId, teamDivision, cutoffDate = CUTOFF_DATE) {
     videos.push({
       source: 'soop',
       source_video_id: String(titleNo),
-      title,
+      title: String(title).trim(),
       thumbnail_url: thumbUrl || 'https://images.unsplash.com/photo-1530541930197-ff16ac917b0e?w=800',
       published_at: publishedAt.toISOString(),
-      url: `https://vod.sooplive.co.kr/player/${titleNo}`,
+      url: `https://vod.sooplive.com/player/${titleNo}`,
       team_division: teamDivision,
       tournament,
       opponent,
@@ -124,6 +163,80 @@ function parseSoopVods(vodArray, bjId, teamDivision, cutoffDate = CUTOFF_DATE) {
   }
 
   return videos;
+}
+
+// Scrape SOOP channel VODs (broadcast replays: /vods/review & uploaded VODs: /vods/upload)
+async function scrapeSoopChannel(targetInput, teamDivision, cutoffDate = CUTOFF_DATE) {
+  const bjId = normalizeSoopTarget(targetInput);
+  if (!bjId) {
+    return { ok: false, bjId: '', videos: [], error: 'SOOP BJ ID를 추출할 수 없습니다.' };
+  }
+
+  const endpoints = ['vods/review', 'vods/upload'];
+  const maxPages = 5;
+  const seenIds = new Set();
+  const videos = [];
+  let anyEndpointSucceeded = false;
+  let lastError = null;
+
+  for (const endpoint of endpoints) {
+    for (let page = 1; page <= maxPages; page++) {
+      const apiUrl = `https://chapi.sooplive.com/api/${encodeURIComponent(bjId)}/${endpoint}?page=${page}&per_page=60`;
+      try {
+        const response = await fetch(apiUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'Referer': 'https://www.sooplive.com/'
+          },
+          next: { revalidate: 0 }
+        });
+
+        if (!response.ok) {
+          let errMsg = `HTTP ${response.status}`;
+          try {
+            const errJson = await response.json();
+            if (errJson?.message) errMsg = `${errMsg}: ${errJson.message}`;
+          } catch {}
+          lastError = errMsg;
+          console.warn(`[SOOP Scraper] ${bjId} (${endpoint} p${page}) failed: ${errMsg}`);
+          break;
+        }
+
+        const data = await response.json();
+        anyEndpointSucceeded = true;
+
+        const items = Array.isArray(data?.data) ? data.data : [];
+        if (items.length === 0) break;
+
+        const parsed = parseSoopVods(items, bjId, teamDivision, cutoffDate);
+        for (const v of parsed) {
+          if (!seenIds.has(v.source_video_id)) {
+            seenIds.add(v.source_video_id);
+            videos.push(v);
+          }
+        }
+
+        // Stop paginating if we reached the last page or items are already older than cutoffDate
+        const lastPage = data?.meta?.last_page || 1;
+        if (page >= lastPage) break;
+
+        const oldestItem = items[items.length - 1];
+        const oldestDate = parseSoopDate(oldestItem?.reg_date);
+        if (oldestDate && oldestDate < cutoffDate) break;
+      } catch (e) {
+        lastError = e.message;
+        console.error(`[SOOP Scraper] Error fetching ${apiUrl}:`, e);
+        break;
+      }
+    }
+  }
+
+  return {
+    ok: anyEndpointSucceeded,
+    bjId,
+    videos,
+    error: anyEndpointSucceeded ? null : (lastError || 'SOOP API 요청 실패')
+  };
 }
 
 // Clean and extract handle or channel ID from any YouTube input (URL, handle, or ID)
@@ -344,6 +457,7 @@ export async function GET(request) {
   
   let allScrapedVideos = [];
   const platformsStatus = {};
+  const channelDetails = [];
 
   for (const target of targets) {
     const { platform, target_id, team_division } = target;
@@ -355,6 +469,15 @@ export async function GET(request) {
         if (!channelId) {
           console.warn(`[YouTube Scraper] Could not resolve channel ID for target: ${target_id}`);
           platformsStatus[statusKey] = 'failed';
+          channelDetails.push({
+            platform,
+            target_id,
+            normalized_id: '',
+            team_division,
+            status: 'failed',
+            scrapedCount: 0,
+            error: '채널 ID를 찾을 수 없습니다.'
+          });
           continue;
         }
 
@@ -396,30 +519,65 @@ export async function GET(request) {
         }
 
         platformsStatus[statusKey] = 'success';
+        channelDetails.push({
+          platform,
+          target_id,
+          normalized_id: channelId,
+          team_division,
+          status: 'success',
+          scrapedCount: targetVideos.length
+        });
       } catch (e) {
         console.error(`Error scraping YouTube channel ${target_id}:`, e);
         platformsStatus[statusKey] = 'failed';
+        channelDetails.push({
+          platform,
+          target_id,
+          normalized_id: '',
+          team_division,
+          status: 'failed',
+          scrapedCount: 0,
+          error: e.message
+        });
       }
     } else if (platform === 'soop') {
       try {
-        const apiUrl = `https://bjapi.afreecatv.com/api/${target_id}/vods?page=1`;
-        const response = await fetch(apiUrl, { 
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-          },
-          next: { revalidate: 0 } 
-        });
-        if (response.ok) {
-          const data = await response.json();
-          const soopVideos = parseSoopVods(data.data, target_id, team_division, cutoffDate);
-          allScrapedVideos = [...allScrapedVideos, ...soopVideos];
+        const result = await scrapeSoopChannel(target_id, team_division, cutoffDate);
+        if (result.ok) {
+          allScrapedVideos = [...allScrapedVideos, ...result.videos];
           platformsStatus[statusKey] = 'success';
+          channelDetails.push({
+            platform,
+            target_id,
+            normalized_id: result.bjId,
+            team_division,
+            status: 'success',
+            scrapedCount: result.videos.length
+          });
         } else {
           platformsStatus[statusKey] = 'failed';
+          channelDetails.push({
+            platform,
+            target_id,
+            normalized_id: result.bjId,
+            team_division,
+            status: 'failed',
+            scrapedCount: 0,
+            error: result.error
+          });
         }
       } catch (e) {
         console.error(`Error scraping SOOP BJ ${target_id}:`, e);
         platformsStatus[statusKey] = 'failed';
+        channelDetails.push({
+          platform,
+          target_id,
+          normalized_id: '',
+          team_division,
+          status: 'failed',
+          scrapedCount: 0,
+          error: e.message
+        });
       }
     }
   }
@@ -427,14 +585,26 @@ export async function GET(request) {
   // Save parsed videos to DB (ignores duplicate source_video_id)
   const addedCount = await addVideos(allScrapedVideos);
 
+  if (addedCount > 0) {
+    try {
+      revalidatePath('/');
+      revalidatePath('/admin');
+    } catch (e) {
+      console.warn('Failed to revalidate paths after sync:', e);
+    }
+  }
+
+  const failedChannels = channelDetails.filter((c) => c.status === 'failed');
   const success = Object.values(platformsStatus).some(status => status === 'success');
 
   return NextResponse.json({
     success,
-    message: `${addedCount}개의 새로운 경기 영상이 동기화되었습니다.`,
+    message: `${addedCount}개의 새로운 경기 영상이 동기화되었습니다. (조회 ${allScrapedVideos.length}건)`,
     addedCount,
     scrapedTotal: allScrapedVideos.length,
     cutoffDate: cutoffDate.toISOString(),
-    platforms: platformsStatus
+    platforms: platformsStatus,
+    channelDetails,
+    failedChannels
   });
 }

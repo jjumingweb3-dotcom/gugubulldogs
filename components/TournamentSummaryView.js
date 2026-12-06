@@ -23,129 +23,239 @@ export default function TournamentSummaryView({
   onSelectTournament,
   onSelectVideo
 }) {
-  // Client state for month filter tab and search query
+  // Client state for year/month filter tabs, active year context, and search query
+  const [selectedYear, setSelectedYear] = useState(null); // null = auto-pick latest year
   const [selectedMonth, setSelectedMonth] = useState('all');
+  const [selectedTournamentYear, setSelectedTournamentYear] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // 1. Calculate detailed metadata for every tournament (dates, match count, record)
+  // 1. Calculate detailed metadata for every tournament, separated by year
+  // (Supports both single-year tournaments and multi-year recurring tournaments like 친선경기)
   const tournamentDetails = useMemo(() => {
-    return tournaments.map((tName) => {
+    const entries = [];
+
+    tournaments.forEach((tName) => {
       const tVideos = videos.filter((v) => v.tournament === tName);
-      const matchCount = tVideos.length;
 
-      let wins = 0;
-      let losses = 0;
-      let draws = 0;
+      if (tVideos.length === 0) {
+        // If no videos yet, try to infer year from tournament name (e.g. "2027년 ...")
+        const nameYearMatch = String(tName).match(/(20\d{2})/);
+        const inferredYear = nameYearMatch ? nameYearMatch[1] : 'unscheduled';
 
-      let latestTimestamp = 0;
-      let earliestTimestamp = Infinity;
-      let latestDateStr = '';
-      let earliestDateStr = '';
+        entries.push({
+          entryKey: `${inferredYear}::${tName}`,
+          name: tName,
+          matchCount: 0,
+          wins: 0,
+          losses: 0,
+          draws: 0,
+          latestTimestamp: 0,
+          latestDateStr: '',
+          earliestDateStr: '',
+          yearKey: inferredYear,
+          yearLabel: inferredYear === 'unscheduled' ? '일정 미등록' : `${inferredYear}년`,
+          monthKey: 'unscheduled',
+          monthLabel: '일정 미등록',
+          yearMonthKey: inferredYear === 'unscheduled' ? 'unscheduled' : `${inferredYear}-unscheduled`,
+          yearMonthLabel: inferredYear === 'unscheduled' ? '일정 미등록' : `${inferredYear}년 일정 미등록`,
+          dateRangeLabel: '경기 일정 없음'
+        });
+        return;
+      }
 
+      // Group this tournament's videos by KST year
+      const videosByYear = new Map();
       tVideos.forEach((v) => {
-        const res = getBulldogsResult(v);
-        if (res.outcome === 'win') wins++;
-        else if (res.outcome === 'loss') losses++;
-        else if (res.outcome === 'draw') draws++;
-
-        if (v.published_at) {
-          const dt = new Date(v.published_at).getTime();
-          if (!isNaN(dt)) {
-            if (dt > latestTimestamp) {
-              latestTimestamp = dt;
-              latestDateStr = v.published_at;
-            }
-            if (dt < earliestTimestamp) {
-              earliestTimestamp = dt;
-              earliestDateStr = v.published_at;
-            }
-          }
+        const { year } = getKstComponents(v.published_at);
+        const yKey = year || 'unscheduled';
+        if (!videosByYear.has(yKey)) {
+          videosByYear.set(yKey, []);
         }
+        videosByYear.get(yKey).push(v);
       });
 
-      let yearMonthKey = 'unscheduled';
-      let yearMonthLabel = '일정 미등록';
-      let dateRangeLabel = '경기 일정 없음';
+      videosByYear.forEach((yVideos, yKey) => {
+        const matchCount = yVideos.length;
+        let wins = 0;
+        let losses = 0;
+        let draws = 0;
+        let latestTimestamp = 0;
+        let earliestTimestamp = Infinity;
+        let latestDateStr = '';
+        let earliestDateStr = '';
 
-      if (matchCount > 0 && latestTimestamp > 0) {
-        const { year, month } = getKstComponents(latestDateStr);
-        if (year && month) {
-          yearMonthKey = `${year}-${month}`;
-          yearMonthLabel = `${Number(year)}년 ${Number(month)}월`;
+        yVideos.forEach((v) => {
+          const res = getBulldogsResult(v);
+          if (res.outcome === 'win') wins++;
+          else if (res.outcome === 'loss') losses++;
+          else if (res.outcome === 'draw') draws++;
+
+          if (v.published_at) {
+            const dt = new Date(v.published_at).getTime();
+            if (!isNaN(dt)) {
+              if (dt > latestTimestamp) {
+                latestTimestamp = dt;
+                latestDateStr = v.published_at;
+              }
+              if (dt < earliestTimestamp) {
+                earliestTimestamp = dt;
+                earliestDateStr = v.published_at;
+              }
+            }
+          }
+        });
+
+        let monthKey = 'unscheduled';
+        let monthLabel = '일정 미등록';
+        let yearMonthKey = yKey === 'unscheduled' ? 'unscheduled' : `${yKey}-unscheduled`;
+        let yearMonthLabel = yKey === 'unscheduled' ? '일정 미등록' : `${yKey}년 일정 미등록`;
+        let dateRangeLabel = '경기 일정 없음';
+
+        if (matchCount > 0 && latestTimestamp > 0) {
+          const { year, month } = getKstComponents(latestDateStr);
+          if (year && month) {
+            monthKey = month;
+            monthLabel = `${Number(month)}월`;
+            yearMonthKey = `${year}-${month}`;
+            yearMonthLabel = `${Number(year)}년 ${Number(month)}월`;
+          }
+
+          const startFmt = formatDate(earliestDateStr);
+          const endFmt = formatDate(latestDateStr);
+          dateRangeLabel = startFmt === endFmt ? startFmt : `${startFmt} ~ ${endFmt}`;
         }
 
-        const startFmt = formatDate(earliestDateStr);
-        const endFmt = formatDate(latestDateStr);
-        if (startFmt === endFmt) {
-          dateRangeLabel = startFmt;
-        } else {
-          dateRangeLabel = `${startFmt} ~ ${endFmt}`;
-        }
-      }
-
-      return {
-        name: tName,
-        matchCount,
-        wins,
-        losses,
-        draws,
-        latestTimestamp,
-        latestDateStr,
-        earliestDateStr,
-        yearMonthKey,
-        yearMonthLabel,
-        dateRangeLabel
-      };
+        entries.push({
+          entryKey: `${yKey}::${tName}`,
+          name: tName,
+          matchCount,
+          wins,
+          losses,
+          draws,
+          latestTimestamp,
+          latestDateStr,
+          earliestDateStr,
+          yearKey: yKey,
+          yearLabel: yKey === 'unscheduled' ? '일정 미등록' : `${yKey}년`,
+          monthKey,
+          monthLabel,
+          yearMonthKey,
+          yearMonthLabel,
+          dateRangeLabel
+        });
+      });
     });
+
+    // Sort newest first globally
+    entries.sort((a, b) => {
+      if (a.yearKey !== b.yearKey) {
+        if (a.yearKey === 'unscheduled') return 1;
+        if (b.yearKey === 'unscheduled') return -1;
+        return b.yearKey.localeCompare(a.yearKey);
+      }
+      if (a.matchCount > 0 && b.matchCount > 0) {
+        return b.latestTimestamp - a.latestTimestamp;
+      }
+      if (a.matchCount > 0) return -1;
+      if (b.matchCount > 0) return 1;
+      return a.name.localeCompare(b.name, 'ko');
+    });
+
+    return entries;
   }, [tournaments, videos]);
 
-  // Identify active tournament (default to first active tournament with matches, or first overall)
-  const activeTournament = useMemo(() => {
-    if (selectedTournament) return selectedTournament;
-    const tWithMatches = tournamentDetails.find((t) => t.matchCount > 0);
-    return tWithMatches?.name || tournamentDetails[0]?.name || '';
-  }, [selectedTournament, tournamentDetails]);
-
-  // Find detail of active tournament
-  const activeTournamentDetail = useMemo(() => {
-    return tournamentDetails.find((t) => t.name === activeTournament);
-  }, [tournamentDetails, activeTournament]);
-
-  // 2. Group tournaments by Year-Month, sorted chronologically (newest month first)
-  const monthGroups = useMemo(() => {
-    const groupsMap = new Map();
-
+  // 2. Build available year summaries (sorted newest year first, unscheduled last)
+  const yearSummaries = useMemo(() => {
+    const map = new Map();
     tournamentDetails.forEach((item) => {
-      // Filter by search query if present
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchName = item.name.toLowerCase().includes(q);
-        const matchMonth = item.yearMonthLabel.toLowerCase().includes(q);
-        const matchDate = item.dateRangeLabel.toLowerCase().includes(q);
-        if (!matchName && !matchMonth && !matchDate) {
-          return;
-        }
-      }
-
-      if (!groupsMap.has(item.yearMonthKey)) {
-        groupsMap.set(item.yearMonthKey, {
-          key: item.yearMonthKey,
-          label: item.yearMonthLabel,
-          tournaments: [],
-          latestTimestamp: 0,
+      if (!map.has(item.yearKey)) {
+        map.set(item.yearKey, {
+          key: item.yearKey,
+          label: item.yearLabel,
+          tournamentCount: 0,
           totalMatches: 0,
           totalWins: 0,
           totalLosses: 0,
           totalDraws: 0
         });
       }
-
-      const grp = groupsMap.get(item.yearMonthKey);
-      grp.tournaments.push(item);
+      const grp = map.get(item.yearKey);
+      grp.tournamentCount += 1;
       grp.totalMatches += item.matchCount;
       grp.totalWins += item.wins;
       grp.totalLosses += item.losses;
       grp.totalDraws += item.draws;
+    });
+
+    const list = Array.from(map.values());
+    list.sort((a, b) => {
+      if (a.key === 'unscheduled') return 1;
+      if (b.key === 'unscheduled') return -1;
+      return b.key.localeCompare(a.key);
+    });
+    return list;
+  }, [tournamentDetails]);
+
+  // Resolve effective selected year (default to latest calendar year, or 'all' if none)
+  const latestDatedYear = useMemo(() => {
+    const dated = yearSummaries.find((y) => y.key !== 'unscheduled');
+    return dated ? dated.key : 'all';
+  }, [yearSummaries]);
+
+  const effectiveSelectedYear = useMemo(() => {
+    if (selectedYear !== null) {
+      if (selectedYear === 'all' || yearSummaries.some((y) => y.key === selectedYear)) {
+        return selectedYear;
+      }
+    }
+    if (selectedTournament) {
+      const matched = tournamentDetails.find((t) => t.name === selectedTournament);
+      if (matched) return matched.yearKey;
+    }
+    return latestDatedYear;
+  }, [selectedYear, yearSummaries, selectedTournament, tournamentDetails, latestDatedYear]);
+
+  // When searching, search across all years so users never miss past-year tournaments
+  const isSearching = searchQuery.trim().length > 0;
+
+  // Filter tournament entries by search query and active year tab
+  const filteredEntries = useMemo(() => {
+    return tournamentDetails.filter((item) => {
+      if (isSearching) {
+        const q = searchQuery.toLowerCase().trim();
+        const matchName = item.name.toLowerCase().includes(q);
+        const matchYear = item.yearLabel.toLowerCase().includes(q);
+        const matchMonth = item.yearMonthLabel.toLowerCase().includes(q);
+        const matchDate = item.dateRangeLabel.toLowerCase().includes(q);
+        return matchName || matchYear || matchMonth || matchDate;
+      }
+      if (effectiveSelectedYear !== 'all' && item.yearKey !== effectiveSelectedYear) {
+        return false;
+      }
+      return true;
+    });
+  }, [tournamentDetails, isSearching, searchQuery, effectiveSelectedYear]);
+
+  // 3. Build month groups within the currently filtered entries (for Month Filter Tabs)
+  const monthGroups = useMemo(() => {
+    const groupsMap = new Map();
+
+    filteredEntries.forEach((item) => {
+      if (!groupsMap.has(item.yearMonthKey)) {
+        groupsMap.set(item.yearMonthKey, {
+          key: item.yearMonthKey,
+          yearKey: item.yearKey,
+          label: item.yearMonthLabel,
+          shortLabel: item.monthLabel,
+          tournaments: [],
+          latestTimestamp: 0,
+          totalMatches: 0
+        });
+      }
+
+      const grp = groupsMap.get(item.yearMonthKey);
+      grp.tournaments.push(item);
+      grp.totalMatches += item.matchCount;
       if (item.latestTimestamp > grp.latestTimestamp) {
         grp.latestTimestamp = item.latestTimestamp;
       }
@@ -153,40 +263,126 @@ export default function TournamentSummaryView({
 
     const groups = Array.from(groupsMap.values());
     groups.sort((a, b) => {
+      if (a.yearKey !== b.yearKey) {
+        if (a.yearKey === 'unscheduled') return 1;
+        if (b.yearKey === 'unscheduled') return -1;
+        return b.yearKey.localeCompare(a.yearKey);
+      }
+      if (a.key.endsWith('unscheduled')) return 1;
+      if (b.key.endsWith('unscheduled')) return -1;
+      return b.key.localeCompare(a.key);
+    });
+
+    return groups;
+  }, [filteredEntries]);
+
+  // Reset month tab implicitly if selectedMonth isn't in current monthGroups
+  const effectiveSelectedMonth = useMemo(() => {
+    if (selectedMonth === 'all') return 'all';
+    return monthGroups.some((g) => g.key === selectedMonth) ? selectedMonth : 'all';
+  }, [selectedMonth, monthGroups]);
+
+  // 4. Build Year -> Month nested sections for display
+  const displayedYearGroups = useMemo(() => {
+    const visibleMonths = effectiveSelectedMonth === 'all'
+      ? monthGroups
+      : monthGroups.filter((g) => g.key === effectiveSelectedMonth);
+
+    const yearMap = new Map();
+    visibleMonths.forEach((mGrp) => {
+      const yKey = mGrp.yearKey;
+      if (!yearMap.has(yKey)) {
+        yearMap.set(yKey, {
+          key: yKey,
+          label: yKey === 'unscheduled' ? '일정 미등록' : `${yKey}년`,
+          months: [],
+          tournamentCount: 0,
+          totalMatches: 0,
+          totalWins: 0,
+          totalLosses: 0,
+          totalDraws: 0
+        });
+      }
+      const yGrp = yearMap.get(yKey);
+      yGrp.months.push(mGrp);
+      yGrp.tournamentCount += mGrp.tournaments.length;
+      mGrp.tournaments.forEach((t) => {
+        yGrp.totalMatches += t.matchCount;
+        yGrp.totalWins += t.wins;
+        yGrp.totalLosses += t.losses;
+        yGrp.totalDraws += t.draws;
+      });
+    });
+
+    const list = Array.from(yearMap.values());
+    list.sort((a, b) => {
       if (a.key === 'unscheduled') return 1;
       if (b.key === 'unscheduled') return -1;
       return b.key.localeCompare(a.key);
     });
+    return list;
+  }, [monthGroups, effectiveSelectedMonth]);
 
-    groups.forEach((g) => {
-      g.tournaments.sort((a, b) => {
-        if (a.matchCount > 0 && b.matchCount > 0) {
-          return b.latestTimestamp - a.latestTimestamp;
-        }
-        if (a.matchCount > 0) return -1;
-        if (b.matchCount > 0) return 1;
-        return a.name.localeCompare(b.name, 'ko');
-      });
-    });
-
-    return groups;
-  }, [tournamentDetails, searchQuery]);
-
-  // Filtered month groups based on selectedMonth tab
-  const displayedGroups = useMemo(() => {
-    if (selectedMonth === 'all') {
-      return monthGroups;
+  // Identify active tournament & its year context
+  const activeTournamentEntry = useMemo(() => {
+    if (selectedTournament) {
+      // 1. Prefer exact match with explicitly clicked year or active year tab
+      const targetYear = selectedTournamentYear || (effectiveSelectedYear !== 'all' ? effectiveSelectedYear : null);
+      if (targetYear) {
+        const exact = tournamentDetails.find((t) => t.name === selectedTournament && t.yearKey === targetYear);
+        if (exact) return exact;
+      }
+      // 2. Fallback to newest entry matching the tournament name
+      const anyMatch = tournamentDetails.find((t) => t.name === selectedTournament);
+      if (anyMatch) return anyMatch;
     }
-    return monthGroups.filter((g) => g.key === selectedMonth);
-  }, [monthGroups, selectedMonth]);
 
-  // Filter videos for active tournament
+    // Default to first tournament with matches in current year filter, or overall
+    const pool = filteredEntries.length > 0 ? filteredEntries : tournamentDetails;
+    return pool.find((t) => t.matchCount > 0) || pool[0] || null;
+  }, [selectedTournament, selectedTournamentYear, effectiveSelectedYear, tournamentDetails, filteredEntries]);
+
+  const activeTournament = activeTournamentEntry?.name || '';
+  const activeTournamentDetail = activeTournamentEntry;
+
+  // Handle switching year tab cleanly
+  const handleSelectYear = (yearKey) => {
+    setSelectedYear(yearKey);
+    setSelectedMonth('all');
+    if (yearKey !== 'all') {
+      const candidates = tournamentDetails.filter((t) => t.yearKey === yearKey);
+      const currentStillVisible = candidates.find((t) => t.name === activeTournament);
+      if (currentStillVisible) {
+        setSelectedTournamentYear(yearKey);
+      } else {
+        const nextTournament = candidates.find((t) => t.matchCount > 0) || candidates[0];
+        if (nextTournament) {
+          setSelectedTournamentYear(nextTournament.yearKey);
+          onSelectTournament(nextTournament.name);
+        }
+      }
+    }
+  };
+
+  const handleSelectTournamentChip = (entry) => {
+    setSelectedTournamentYear(entry.yearKey);
+    onSelectTournament(entry.name);
+  };
+
+  // Filter videos for active tournament (scoped to year when a specific year entry is active)
   const tournamentVideos = useMemo(() => {
     if (!activeTournament || activeTournament === '전체') {
       return videos;
     }
-    return videos.filter(v => v.tournament === activeTournament);
-  }, [videos, activeTournament]);
+    const matchingNameVideos = videos.filter((v) => v.tournament === activeTournament);
+    if (!activeTournamentDetail || activeTournamentDetail.yearKey === 'unscheduled') {
+      return matchingNameVideos;
+    }
+    return matchingNameVideos.filter((v) => {
+      const { year } = getKstComponents(v.published_at);
+      return year === activeTournamentDetail.yearKey;
+    });
+  }, [videos, activeTournament, activeTournamentDetail]);
 
   // Group videos by sub-team division (새싹부, 꿈나무A, 꿈나무B, 꿈나무부, 유소년부, 구구불독스 등)
   const subTeamGroups = useMemo(() => {
@@ -287,49 +483,58 @@ export default function TournamentSummaryView({
           </div>
         </div>
 
-        {/* Month Filter Tabs Bar */}
+        {/* Year Filter Tabs Bar */}
         <div className="pt-2 border-t border-slate-100 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5" />
-              <span>월별 바로보기</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <Trophy className="w-3.5 h-3.5 text-slate-600" />
+              <span>연도별 보기</span>
             </span>
             <span className="text-[11px] text-slate-400 font-medium">
-              총 {tournaments.length}개 대회
+              {isSearching
+                ? `전체 연도 검색 결과 ${filteredEntries.length}개`
+                : effectiveSelectedYear === 'all'
+                  ? `전체 ${tournamentDetails.length}개 대회`
+                  : `${effectiveSelectedYear === 'unscheduled' ? '일정 미등록' : `${effectiveSelectedYear}년`} · ${filteredEntries.length}개 대회`}
             </span>
           </div>
 
           <div className="flex flex-wrap gap-1.5">
-            {/* 'All Months' button */}
+            {/* 'All Years' button */}
             <button
-              onClick={() => setSelectedMonth('all')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all duration-150 cursor-pointer ${
-                selectedMonth === 'all'
-                  ? 'bg-primary text-white border-primary shadow-xs'
+              onClick={() => handleSelectYear('all')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all duration-150 cursor-pointer flex items-center gap-1.5 ${
+                !isSearching && effectiveSelectedYear === 'all'
+                  ? 'bg-slate-800 text-white border-slate-800 shadow-xs'
                   : 'bg-slate-100/90 border-slate-200 text-slate-700 hover:bg-slate-200 hover:text-slate-900'
               }`}
             >
-              전체 월
+              <span>전체 연도</span>
+              <span className={`text-[10px] px-1.5 py-0.2 rounded-md font-semibold ${
+                !isSearching && effectiveSelectedYear === 'all' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
+              }`}>
+                {tournamentDetails.length}
+              </span>
             </button>
 
-            {/* Individual month tabs */}
-            {monthGroups.map((grp) => {
-              const isTabSelected = selectedMonth === grp.key;
+            {/* Individual year tabs */}
+            {yearSummaries.map((yr) => {
+              const isYearSelected = !isSearching && effectiveSelectedYear === yr.key;
               return (
                 <button
-                  key={grp.key}
-                  onClick={() => setSelectedMonth(grp.key)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all duration-150 cursor-pointer flex items-center gap-1 ${
-                    isTabSelected
-                      ? 'bg-primary text-white border-primary shadow-xs'
+                  key={yr.key}
+                  onClick={() => handleSelectYear(yr.key)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all duration-150 cursor-pointer flex items-center gap-1.5 ${
+                    isYearSelected
+                      ? 'bg-slate-800 text-white border-slate-800 shadow-xs'
                       : 'bg-slate-100/90 border-slate-200 text-slate-700 hover:bg-slate-200 hover:text-slate-900'
                   }`}
                 >
-                  <span>{grp.label}</span>
+                  <span>{yr.label}</span>
                   <span className={`text-[10px] px-1.5 py-0.2 rounded-md font-semibold ${
-                    isTabSelected ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
+                    isYearSelected ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
                   }`}>
-                    {grp.tournaments.length}
+                    {yr.tournamentCount}
                   </span>
                 </button>
               );
@@ -337,38 +542,131 @@ export default function TournamentSummaryView({
           </div>
         </div>
 
-        {/* Month Sections with Compact Chip List */}
+        {/* Month Filter Tabs Bar (Scoped to selected year) */}
+        {monthGroups.length > 0 && (
+          <div className="pt-2 border-t border-slate-100 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5" />
+                <span>
+                  {!isSearching && effectiveSelectedYear !== 'all' && effectiveSelectedYear !== 'unscheduled'
+                    ? `${effectiveSelectedYear}년 월별 바로보기`
+                    : '월별 바로보기'}
+                </span>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {/* 'All Months' button */}
+              <button
+                onClick={() => setSelectedMonth('all')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all duration-150 cursor-pointer ${
+                  effectiveSelectedMonth === 'all'
+                    ? 'bg-primary text-white border-primary shadow-xs'
+                    : 'bg-slate-100/90 border-slate-200 text-slate-700 hover:bg-slate-200 hover:text-slate-900'
+                }`}
+              >
+                전체 월
+              </button>
+
+              {/* Individual month tabs */}
+              {monthGroups.map((grp) => {
+                const isTabSelected = effectiveSelectedMonth === grp.key;
+                const tabText = (!isSearching && effectiveSelectedYear !== 'all') ? grp.shortLabel : grp.label;
+                return (
+                  <button
+                    key={grp.key}
+                    onClick={() => setSelectedMonth(grp.key)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all duration-150 cursor-pointer flex items-center gap-1 ${
+                      isTabSelected
+                        ? 'bg-primary text-white border-primary shadow-xs'
+                        : 'bg-slate-100/90 border-slate-200 text-slate-700 hover:bg-slate-200 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>{tabText}</span>
+                    <span className={`text-[10px] px-1.5 py-0.2 rounded-md font-semibold ${
+                      isTabSelected ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
+                    }`}>
+                      {grp.tournaments.length}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Year Sections with Month Subsections & Compact Chip List */}
         <div className="space-y-4 pt-1">
-          {displayedGroups.length > 0 ? (
-            displayedGroups.map((grp) => (
-              <div key={grp.key} className="space-y-2">
-                {/* Month Label Header */}
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
-                  <Calendar className="w-3.5 h-3.5 text-primary" />
-                  <span>{grp.label}</span>
-                  <span className="text-[11px] text-slate-400 font-normal">
-                    ({grp.tournaments.length}개 대회)
-                  </span>
+          {displayedYearGroups.length > 0 ? (
+            displayedYearGroups.map((yGrp) => (
+              <div
+                key={yGrp.key}
+                className="bg-slate-50/70 border border-slate-200/80 rounded-2xl p-4 space-y-3.5"
+              >
+                {/* Year Section Header */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
+                  <div className="flex items-center gap-2">
+                    <span className={`px-2.5 py-1 rounded-lg text-xs font-extrabold ${
+                      yGrp.key === 'unscheduled'
+                        ? 'bg-slate-200 text-slate-700'
+                        : 'bg-slate-800 text-white'
+                    }`}>
+                      {yGrp.label}
+                    </span>
+                    <span className="text-xs font-semibold text-slate-600">
+                      {yGrp.tournamentCount}개 대회
+                    </span>
+                    {yGrp.totalMatches > 0 && (
+                      <span className="text-[11px] text-slate-400 font-medium">
+                        · 총 {yGrp.totalMatches}경기
+                      </span>
+                    )}
+                  </div>
+
+                  {yGrp.totalMatches > 0 && (
+                    <div className="flex items-center gap-2 text-xs font-bold">
+                      <span className="text-blue-600">{yGrp.totalWins}승</span>
+                      <span className="text-slate-500">{yGrp.totalLosses}패</span>
+                      {yGrp.totalDraws > 0 && <span className="text-slate-400">{yGrp.totalDraws}무</span>}
+                    </div>
+                  )}
                 </div>
 
-                {/* Compact Chips List */}
-                <div className="flex flex-wrap gap-2">
-                  {grp.tournaments.map((t) => {
-                    const isSelected = activeTournament === t.name;
-                    return (
-                      <button
-                        key={t.name}
-                        onClick={() => onSelectTournament(t.name)}
-                        className={`px-3.5 py-2 rounded-xl text-xs md:text-sm font-bold border transition-all duration-200 cursor-pointer ${
-                          isSelected
-                            ? 'bg-primary text-white border-primary shadow-xs'
-                            : 'bg-slate-100/90 border-slate-200 text-slate-700 hover:bg-slate-200 hover:text-slate-900'
-                        }`}
-                      >
-                        {t.name} ({t.matchCount})
-                      </button>
-                    );
-                  })}
+                {/* Month Subsections inside this Year */}
+                <div className="space-y-3">
+                  {yGrp.months.map((mGrp) => (
+                    <div key={mGrp.key} className="space-y-2">
+                      {/* Month Label Header */}
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
+                        <Calendar className="w-3.5 h-3.5 text-primary" />
+                        <span>{mGrp.shortLabel}</span>
+                        <span className="text-[11px] text-slate-400 font-normal">
+                          ({mGrp.tournaments.length}개 대회)
+                        </span>
+                      </div>
+
+                      {/* Compact Chips List */}
+                      <div className="flex flex-wrap gap-2">
+                        {mGrp.tournaments.map((t) => {
+                          const isSelected = activeTournamentDetail?.entryKey === t.entryKey;
+                          return (
+                            <button
+                              key={t.entryKey}
+                              onClick={() => handleSelectTournamentChip(t)}
+                              className={`px-3.5 py-2 rounded-xl text-xs md:text-sm font-bold border transition-all duration-200 cursor-pointer ${
+                                isSelected
+                                  ? 'bg-primary text-white border-primary shadow-xs'
+                                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                              }`}
+                            >
+                              {t.name} ({t.matchCount})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             ))
@@ -386,9 +684,16 @@ export default function TournamentSummaryView({
         <div className="bg-white border border-slate-200/80 rounded-3xl p-5 md:p-6 shadow-xs space-y-6">
           <div className="border-b border-slate-100 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold">
-                <Award className="w-3.5 h-3.5" />
-                <span>선택된 대회</span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {activeTournamentDetail && activeTournamentDetail.yearKey !== 'unscheduled' && (
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-800 text-white text-xs font-extrabold">
+                    {activeTournamentDetail.yearLabel}
+                  </span>
+                )}
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold">
+                  <Award className="w-3.5 h-3.5" />
+                  <span>선택된 대회</span>
+                </div>
               </div>
               <h3 className="text-lg md:text-2xl font-extrabold text-slate-800 tracking-tight">
                 {activeTournament}

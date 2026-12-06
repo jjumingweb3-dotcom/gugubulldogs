@@ -57,9 +57,9 @@ function extractVideoId(source, url) {
     
     return trimmedUrl; // fallback
   } else {
-    // SOOP: https://vod.sooplive.co.kr/player/1234567
-    // or: https://play.sooplive.co.kr/bj_id/1234567
-    const match = trimmedUrl.match(/\/(\d+)(?:\?|$)/);
+    // SOOP: https://vod.sooplive.com/player/1234567 (or sooplive.co.kr)
+    // or: https://play.sooplive.com/bj_id/1234567
+    const match = trimmedUrl.match(/\/(\d+)(?:[/?#]|$)/);
     if (match) return match[1];
     
     return trimmedUrl; // fallback
@@ -112,7 +112,7 @@ export async function POST(request) {
 
     const finalVideoUrl = source === 'youtube'
       ? `https://www.youtube.com/watch?v=${sourceVideoId}`
-      : `https://vod.sooplive.co.kr/player/${sourceVideoId}`;
+      : `https://vod.sooplive.com/player/${sourceVideoId}`;
 
     let thumbnailUrl = '';
     if (source === 'youtube') {
