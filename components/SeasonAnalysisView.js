@@ -14,7 +14,12 @@ import {
   Sparkles,
   Play,
   Activity,
-  VideoOff
+  VideoOff,
+  TrendingUp,
+  Scale,
+  Gauge,
+  ArrowUpRight,
+  ArrowDownRight
 } from 'lucide-react';
 import {
   formatDate,
@@ -51,6 +56,77 @@ function formatWinRate(wins, losses) {
   const rate = calcWinRate(wins, losses);
   if (rate === null) return '-';
   return `${rate.toFixed(1)}%`;
+}
+
+// MLB Pythagorean Expected Winning Percentage (exponent 1.83)
+function calcPythagoreanWinPct(rs, ra) {
+  if (rs <= 0 && ra <= 0) return null;
+  if (ra <= 0) return 100;
+  if (rs <= 0) return 0;
+  const rsExp = Math.pow(rs, 1.83);
+  const raExp = Math.pow(ra, 1.83);
+  return (rsExp / (rsExp + raExp)) * 100;
+}
+
+// Standard deviation helper for scoring/pitching consistency
+function calcStdDev(values) {
+  if (!values || values.length < 2) return null;
+  const mean = values.reduce((acc, n) => acc + n, 0) / values.length;
+  const variance = values.reduce((acc, n) => acc + Math.pow(n - mean, 2), 0) / values.length;
+  return Math.sqrt(variance);
+}
+
+// Reusable subset aggregator for splits (1st/2nd half, home/away, score thresholds, margins)
+function summarizeSubset(list) {
+  let wins = 0;
+  let losses = 0;
+  let draws = 0;
+  let unknown = 0;
+  let scoredGames = 0;
+  let runsFor = 0;
+  let runsAgainst = 0;
+
+  list.forEach((v) => {
+    const o = v._result.outcome;
+    if (o === 'win') wins++;
+    else if (o === 'loss') losses++;
+    else if (o === 'draw') draws++;
+    else unknown++;
+
+    if (v._scores.hasScores) {
+      scoredGames++;
+      runsFor += v._scores.runsFor;
+      runsAgainst += v._scores.runsAgainst;
+    }
+  });
+
+  const winRate = calcWinRate(wins, losses);
+  const avgFor = scoredGames > 0 ? runsFor / scoredGames : null;
+  const avgAgainst = scoredGames > 0 ? runsAgainst / scoredGames : null;
+  const rDiffPerGame = scoredGames > 0 ? (runsFor - runsAgainst) / scoredGames : null;
+
+  return {
+    total: list.length,
+    wins,
+    losses,
+    draws,
+    unknown,
+    winRate,
+    scoredGames,
+    runsFor,
+    runsAgainst,
+    avgFor,
+    avgAgainst,
+    rDiffPerGame,
+    firstDate: list[0]?.published_at || '',
+    lastDate: list[list.length - 1]?.published_at || ''
+  };
+}
+
+function formatSigned(num, digits = 1) {
+  if (num === null || num === undefined || isNaN(num)) return '-';
+  const fixed = num.toFixed(digits);
+  return num > 0 ? `+${fixed}` : fixed;
 }
 
 export default function SeasonAnalysisView({
@@ -381,6 +457,69 @@ export default function SeasonAnalysisView({
       .filter((o) => o.wins > 0)
       .sort((a, b) => b.wins - a.wins || a.losses - b.losses)[0] || null;
 
+    // --- MLB-style Team Power Analytics (computed directly from existing DB fields) ---
+    const actualWinRate = calcWinRate(wins, losses);
+    const avgRunDiffPerGame = scoredGames > 0 ? runDiff / scoredGames : null;
+    const pythWinPct = scoredGames > 0 ? calcPythagoreanWinPct(totalRunsFor, totalRunsAgainst) : null;
+    const decidedWL = wins + losses;
+    const expectedWins = pythWinPct !== null && decidedWL > 0 ? Math.round((pythWinPct / 100) * decidedWL) : null;
+    const expectedLosses = expectedWins !== null ? decidedWL - expectedWins : null;
+    const luckDiff = pythWinPct !== null && actualWinRate !== null ? actualWinRate - pythWinPct : null;
+
+    // 1st Half vs 2nd Half chronological growth split
+    const halfSplitAvailable = sortedAsc.length >= 2;
+    const midIdx = Math.ceil(sortedAsc.length / 2);
+    const firstHalf = halfSplitAvailable ? summarizeSubset(sortedAsc.slice(0, midIdx)) : null;
+    const secondHalf = halfSplitAvailable ? summarizeSubset(sortedAsc.slice(midIdx)) : null;
+
+    // Batting First (초공격/원정) vs Batting Second (말공격/홈) splits
+    const awaySplit = summarizeSubset(sortedAsc.filter((v) => v._scores.side === 'away'));
+    const homeSplit = summarizeSubset(sortedAsc.filter((v) => v._scores.side === 'home'));
+
+    // Scoring & Pitching Thresholds (Winning Formula)
+    const scoredList = sortedAsc.filter((v) => v._scores.hasScores);
+    const thresholds = {
+      score5Plus: summarizeSubset(scoredList.filter((v) => v._scores.runsFor >= 5)),
+      scoreUnder5: summarizeSubset(scoredList.filter((v) => v._scores.runsFor <= 4)),
+      score10Plus: summarizeSubset(scoredList.filter((v) => v._scores.runsFor >= 10)),
+      allow3OrLess: summarizeSubset(scoredList.filter((v) => v._scores.runsAgainst <= 3)),
+      allow4Plus: summarizeSubset(scoredList.filter((v) => v._scores.runsAgainst >= 4)),
+      shutoutLosses: scoredList.filter((v) => v._result.outcome === 'loss' && v._scores.runsFor === 0).length
+    };
+
+    // Margin Distribution (1-run / 2~4-run / 5+ blowout)
+    const margins = {
+      oneRun: summarizeSubset(scoredList.filter((v) => Math.abs(v._scores.diff) === 1)),
+      midMargin: summarizeSubset(scoredList.filter((v) => Math.abs(v._scores.diff) >= 2 && Math.abs(v._scores.diff) <= 4)),
+      blowout: summarizeSubset(scoredList.filter((v) => Math.abs(v._scores.diff) >= 5))
+    };
+
+    // Scoring & Pitching Consistency (Standard Deviation & Range)
+    const runsForArr = scoredList.map((v) => v._scores.runsFor);
+    const runsAgainstArr = scoredList.map((v) => v._scores.runsAgainst);
+    const consistency = {
+      runsForStdDev: calcStdDev(runsForArr),
+      runsAgainstStdDev: calcStdDev(runsAgainstArr),
+      minRunsFor: runsForArr.length > 0 ? Math.min(...runsForArr) : null,
+      maxRunsFor: runsForArr.length > 0 ? Math.max(...runsForArr) : null,
+      minRunsAgainst: runsAgainstArr.length > 0 ? Math.min(...runsAgainstArr) : null,
+      maxRunsAgainst: runsAgainstArr.length > 0 ? Math.max(...runsAgainstArr) : null
+    };
+
+    // Determine Team Identity / Winning Formula Badge
+    let teamStyle = null;
+    if (scoredGames >= 3) {
+      if (avgRunsFor >= 7 && avgRunsAgainst >= 5) {
+        teamStyle = { label: '🔥 화력 중심 타격형', desc: '다득점 공격력으로 승부를 주도하는 스타일' };
+      } else if (avgRunsAgainst <= 3.5 && avgRunsFor < 7) {
+        teamStyle = { label: '🛡️ 탄탄한 투수·수비형', desc: '적은 실점으로 상대를 묶어 이기는 스타일' };
+      } else if (avgRunsFor >= 6 && avgRunsAgainst <= 4.5) {
+        teamStyle = { label: '👑 공수 완벽 밸런스형', desc: '높은 득점력과 안정적인 실점 억제를 겸비' };
+      } else {
+        teamStyle = { label: '⚾ 끈질긴 승부형', desc: '경기 후반까지 팽팽한 승부를 펼치는 스타일' };
+      }
+    }
+
     return {
       totalGames,
       wins,
@@ -393,6 +532,19 @@ export default function SeasonAnalysisView({
       avgRunsFor,
       avgRunsAgainst,
       runDiff,
+      avgRunDiffPerGame,
+      pythWinPct,
+      expectedWins,
+      expectedLosses,
+      luckDiff,
+      firstHalf,
+      secondHalf,
+      awaySplit,
+      homeSplit,
+      thresholds,
+      margins,
+      consistency,
+      teamStyle,
       shutoutWins,
       blowoutWins,
       closeWins,
@@ -844,11 +996,26 @@ export default function SeasonAnalysisView({
           {analytics.scoredGames > 0 && (
             <li>
               • 점수 기록 {analytics.scoredGames}경기 평균 <strong className="text-blue-700">{analytics.avgRunsFor.toFixed(1)}득점</strong> /{' '}
-              <strong className="text-slate-800">{analytics.avgRunsAgainst.toFixed(1)}실점</strong>으로, 시즌 총 득실차는{' '}
+              <strong className="text-slate-800">{analytics.avgRunsAgainst.toFixed(1)}실점</strong>으로, 경기당 득실차는{' '}
               <strong className={analytics.runDiff >= 0 ? 'text-blue-700' : 'text-rose-600'}>
-                {analytics.runDiff > 0 ? `+${analytics.runDiff}` : analytics.runDiff}점
+                {formatSigned(analytics.avgRunDiffPerGame)}점
+              </strong>
+              (총 {analytics.runDiff > 0 ? `+${analytics.runDiff}` : analytics.runDiff}점)이며 MLB 피타고리안 기대승률은{' '}
+              <strong className="text-indigo-700">
+                {analytics.pythWinPct !== null ? `${analytics.pythWinPct.toFixed(1)}%` : '-'}
               </strong>
               입니다.
+            </li>
+          )}
+          {analytics.firstHalf && analytics.secondHalf && analytics.firstHalf.winRate !== null && analytics.secondHalf.winRate !== null && (
+            <li>
+              • 시즌 흐름을 보면 전반기 승률 <strong className="text-slate-800">{analytics.firstHalf.winRate.toFixed(1)}%</strong>에서
+              후반기 <strong className="text-blue-700">{analytics.secondHalf.winRate.toFixed(1)}%</strong>로{' '}
+              <strong className={analytics.secondHalf.winRate - analytics.firstHalf.winRate >= 0 ? 'text-emerald-700' : 'text-rose-600'}>
+                {formatSigned(analytics.secondHalf.winRate - analytics.firstHalf.winRate)}%p{' '}
+                {analytics.secondHalf.winRate >= analytics.firstHalf.winRate ? '상승' : '변동'}
+              </strong>
+              했습니다.
             </li>
           )}
           {analytics.bestMonth && (
@@ -874,6 +1041,350 @@ export default function SeasonAnalysisView({
             </li>
           )}
         </ul>
+      </div>
+
+      {/* 3.5 MLB-Style Advanced Team Power Analytics */}
+      <div className="bg-white border border-slate-200/80 rounded-3xl p-5 md:p-6 shadow-xs space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-2 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-extrabold tracking-wide">
+                MLB TEAM METRICS
+              </span>
+              {analytics.teamStyle && (
+                <span className="px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-extrabold">
+                  {analytics.teamStyle.label}
+                </span>
+              )}
+            </div>
+            <h3 className="text-sm md:text-base font-extrabold text-slate-900 mt-1 flex items-center gap-1.5">
+              <Gauge className="w-4 h-4 text-indigo-600" />
+              <span>MLB 방식 팀 전력 심화 분석</span>
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              득실점·홈/원정·시기 데이터를 바탕으로 피타고리안 기대승률, 전·후반기 성장, 선공/후공 스플릿, 승리 공식을 산출했습니다.
+            </p>
+          </div>
+        </div>
+
+        {/* Row A: Pythagorean Expected W% + 1st/2nd Half Growth */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Card A1: Pythagorean Expected Win% & Run Diff/Game */}
+          <div className="bg-slate-50/70 border border-slate-200/80 rounded-2xl p-4 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Scale className="w-4 h-4 text-indigo-600" />
+                <span className="text-xs md:text-sm font-extrabold text-slate-800">피타고리안 기대승률 & 경기당 득실차</span>
+              </div>
+              {analytics.luckDiff !== null && (
+                <span
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold border ${
+                    analytics.luckDiff >= 3
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : analytics.luckDiff <= -3
+                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                  }`}
+                >
+                  {analytics.luckDiff >= 3
+                    ? `클러치 강세 (${formatSigned(analytics.luckDiff)}%p)`
+                    : analytics.luckDiff <= -3
+                      ? `반등 잠재력 (${formatSigned(analytics.luckDiff)}%p)`
+                      : `전력 일치 (${formatSigned(analytics.luckDiff)}%p)`}
+                </span>
+              )}
+            </div>
+
+            {analytics.pythWinPct !== null ? (
+              <>
+                <div className="grid grid-cols-3 gap-2.5 text-center">
+                  <div className="bg-white border border-slate-200/80 rounded-xl p-2.5">
+                    <div className="text-[10px] font-bold text-slate-400">실제 승률</div>
+                    <div className="text-lg md:text-xl font-black text-slate-900 font-mono mt-0.5">
+                      {winRateNum !== null ? `${winRateNum.toFixed(1)}%` : '-'}
+                    </div>
+                    <div className="text-[10px] text-slate-500 font-semibold">
+                      {analytics.wins}승 {analytics.losses}패
+                    </div>
+                  </div>
+                  <div className="bg-indigo-50/70 border border-indigo-200/80 rounded-xl p-2.5">
+                    <div className="text-[10px] font-bold text-indigo-600">기대 승률 (Pyth)</div>
+                    <div className="text-lg md:text-xl font-black text-indigo-700 font-mono mt-0.5">
+                      {analytics.pythWinPct.toFixed(1)}%
+                    </div>
+                    <div className="text-[10px] text-indigo-500 font-semibold">
+                      {analytics.expectedWins !== null ? `기대 ${analytics.expectedWins}승 ${analytics.expectedLosses}패` : '득실 기반'}
+                    </div>
+                  </div>
+                  <div className="bg-white border border-slate-200/80 rounded-xl p-2.5">
+                    <div className="text-[10px] font-bold text-slate-400">경기당 득실차</div>
+                    <div
+                      className={`text-lg md:text-xl font-black font-mono mt-0.5 ${
+                        analytics.avgRunDiffPerGame > 0
+                          ? 'text-blue-600'
+                          : analytics.avgRunDiffPerGame < 0
+                            ? 'text-rose-600'
+                            : 'text-slate-700'
+                      }`}
+                    >
+                      {formatSigned(analytics.avgRunDiffPerGame)}
+                    </div>
+                    <div className="text-[10px] text-slate-500 font-semibold">RDiff / 경기</div>
+                  </div>
+                </div>
+
+                {/* Comparison Bars */}
+                <div className="space-y-1.5 text-[11px]">
+                  <div className="flex items-center gap-2">
+                    <span className="w-16 text-slate-500 font-bold shrink-0">실제 승률</span>
+                    <div className="flex-1 h-2 rounded-full bg-slate-200 overflow-hidden">
+                      <div className="h-full bg-blue-600 rounded-full" style={{ width: `${winRateNum || 0}%` }} />
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-16 text-indigo-600 font-bold shrink-0">기대 승률</span>
+                    <div className="flex-1 h-2 rounded-full bg-slate-200 overflow-hidden">
+                      <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${analytics.pythWinPct}%` }} />
+                    </div>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  {analytics.luckDiff !== null && analytics.luckDiff >= 3
+                    ? '득실차로 계산한 기대승률보다 실제 승률이 높습니다. 승부처 집중력과 위기 관리 능력이 뛰어났습니다.'
+                    : analytics.luckDiff !== null && analytics.luckDiff <= -3
+                      ? '실제 승률보다 득실차 기반 기대승률이 더 높습니다. 경기 내용과 기본 전력은 성적표보다 더 탄탄합니다.'
+                      : '득실차(RS/RA)로 산출한 기대승률과 실제 승률이 거의 일치하는 정직한 시즌 성적입니다.'}
+                </p>
+              </>
+            ) : (
+              <p className="text-xs text-slate-400 py-4 text-center">점수 기록된 경기가 부족해 기대승률을 산출할 수 없습니다.</p>
+            )}
+          </div>
+
+          {/* Card A2: 1st Half vs 2nd Half Season Growth */}
+          <div className="bg-slate-50/70 border border-slate-200/80 rounded-2xl p-4 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-emerald-600" />
+                <span className="text-xs md:text-sm font-extrabold text-slate-800">전반기 vs 후반기 성장 추이</span>
+              </div>
+              {analytics.firstHalf && analytics.secondHalf && analytics.firstHalf.winRate !== null && analytics.secondHalf.winRate !== null && (() => {
+                const delta = analytics.secondHalf.winRate - analytics.firstHalf.winRate;
+                return (
+                  <span
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold border flex items-center gap-0.5 ${
+                      delta > 0
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : delta < 0
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-slate-100 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {delta > 0 ? <ArrowUpRight className="w-3 h-3" /> : delta < 0 ? <ArrowDownRight className="w-3 h-3" /> : null}
+                    후반기 {formatSigned(delta)}%p
+                  </span>
+                );
+              })()}
+            </div>
+
+            {analytics.firstHalf && analytics.secondHalf ? (
+              <div className="grid grid-cols-2 gap-3">
+                {[
+                  { title: '전반기', data: analytics.firstHalf, accent: 'text-slate-700', bg: 'bg-white border-slate-200/80' },
+                  { title: '후반기', data: analytics.secondHalf, accent: 'text-blue-700', bg: 'bg-blue-50/50 border-blue-200/80' }
+                ].map(({ title, data, accent, bg }) => (
+                  <div key={title} className={`rounded-xl border p-3 space-y-2 ${bg}`}>
+                    <div className="flex items-center justify-between">
+                      <span className={`text-xs font-extrabold ${accent}`}>{title}</span>
+                      <span className="text-[10px] text-slate-400 font-semibold">{data.total}경기</span>
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-400 truncate">
+                      {formatDate(data.firstDate)} ~ {formatDate(data.lastDate)}
+                    </div>
+                    <div className="flex items-baseline justify-between pt-1">
+                      <span className="text-xl font-black text-slate-900 font-mono">
+                        {data.winRate !== null ? `${data.winRate.toFixed(1)}%` : '-'}
+                      </span>
+                      <span className="text-[11px] font-bold text-slate-600">
+                        <span className="text-blue-600">{data.wins}승</span> {data.losses}패
+                        {data.draws > 0 ? ` ${data.draws}무` : ''}
+                      </span>
+                    </div>
+                    <div className="pt-1.5 border-t border-slate-200/70 flex items-center justify-between text-[11px] text-slate-500">
+                      <span>
+                        평균 <strong className="text-slate-700 font-mono">{data.avgFor !== null ? data.avgFor.toFixed(1) : '-'}</strong> /{' '}
+                        <strong className="text-slate-700 font-mono">{data.avgAgainst !== null ? data.avgAgainst.toFixed(1) : '-'}</strong>
+                      </span>
+                      {data.rDiffPerGame !== null && (
+                        <span className={`font-mono font-bold ${data.rDiffPerGame >= 0 ? 'text-blue-600' : 'text-rose-500'}`}>
+                          {formatSigned(data.rDiffPerGame)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400 py-4 text-center">2경기 이상일 때 전·후반기 비교가 표시됩니다.</p>
+            )}
+          </div>
+        </div>
+
+        {/* Row B: Batting First/Second Splits + Winning Formula Thresholds + Margin & Stability */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* Card B1: Away (초공격/선공) vs Home (말공격/후공) Splits */}
+          <div className="bg-slate-50/70 border border-slate-200/80 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs md:text-sm font-extrabold text-slate-800">선공(초) vs 후공(말) 성적</span>
+              <span className="text-[10px] font-bold text-slate-400">HOME / AWAY</span>
+            </div>
+
+            {analytics.awaySplit.total + analytics.homeSplit.total > 0 ? (
+              <div className="space-y-2.5">
+                {[
+                  { label: '초공격 (원정·선공)', data: analytics.awaySplit, barColor: 'bg-sky-500' },
+                  { label: '말공격 (홈·후공)', data: analytics.homeSplit, barColor: 'bg-blue-600' }
+                ].map(({ label, data, barColor }) => (
+                  <div key={label} className="bg-white border border-slate-200/80 rounded-xl p-3 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-700">{label}</span>
+                      <span className="font-mono font-extrabold text-slate-900">
+                        {data.winRate !== null ? `${data.winRate.toFixed(1)}%` : '-'}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${barColor}`}
+                        style={{ width: `${data.winRate !== null ? data.winRate : 0}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>
+                        {data.total}경기 · <strong className="text-blue-600">{data.wins}승</strong> {data.losses}패
+                        {data.draws > 0 ? ` ${data.draws}무` : ''}
+                      </span>
+                      {data.avgFor !== null && (
+                        <span className="font-mono">
+                          {data.avgFor.toFixed(1)} : {data.avgAgainst.toFixed(1)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400 py-6 text-center">
+                홈/원정 팀 정보가 기록된 경기가 아직 없습니다.
+              </p>
+            )}
+          </div>
+
+          {/* Card B2: Winning Formula (Scoring & Pitching Thresholds) */}
+          <div className="bg-slate-50/70 border border-slate-200/80 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs md:text-sm font-extrabold text-slate-800">승리 공식 (득·실점 기준선)</span>
+              <span className="text-[10px] font-bold text-slate-400">THRESHOLDS</span>
+            </div>
+
+            {analytics.scoredGames > 0 ? (
+              <div className="space-y-2">
+                {[
+                  { label: '5득점 이상 기록 시', data: analytics.thresholds.score5Plus, tone: 'bg-blue-600' },
+                  { label: '4득점 이하 기록 시', data: analytics.thresholds.scoreUnder5, tone: 'bg-slate-400' },
+                  { label: '3실점 이하 억제 시', data: analytics.thresholds.allow3OrLess, tone: 'bg-emerald-500' },
+                  { label: '4실점 이상 허용 시', data: analytics.thresholds.allow4Plus, tone: 'bg-rose-400' }
+                ].map(({ label, data, tone }) => (
+                  <div key={label} className="bg-white border border-slate-200/80 rounded-xl px-3 py-2 space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-slate-700">{label}</span>
+                      <span className="font-mono font-extrabold text-slate-900">
+                        {data.total > 0 ? `${data.wins}승 ${data.losses}패 (${formatWinRate(data.wins, data.losses)})` : '0경기'}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${tone}`}
+                        style={{ width: `${data.winRate !== null ? data.winRate : 0}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5 px-1">
+                  <span>10득점+ 폭발: <strong className="text-slate-700">{analytics.thresholds.score10Plus.total}경기</strong></span>
+                  <span>완봉승 <strong className="text-emerald-600">{analytics.shutoutWins}</strong> · 영봉패 <strong className="text-slate-600">{analytics.thresholds.shutoutLosses}</strong></span>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400 py-6 text-center">점수 기록된 경기가 없습니다.</p>
+            )}
+          </div>
+
+          {/* Card B3: Margin Distribution & Scoring Consistency */}
+          <div className="bg-slate-50/70 border border-slate-200/80 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs md:text-sm font-extrabold text-slate-800">점수차별 전적 & 안정성</span>
+              <span className="text-[10px] font-bold text-slate-400">MARGIN & SD</span>
+            </div>
+
+            {analytics.scoredGames > 0 ? (
+              <div className="space-y-2.5">
+                <div className="bg-white border border-slate-200/80 rounded-xl p-3 space-y-2 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-600">1점차 초접전</span>
+                    <span className="font-mono font-extrabold text-slate-800">
+                      {analytics.margins.oneRun.wins}승 {analytics.margins.oneRun.losses}패{' '}
+                      <span className="text-indigo-600">({formatWinRate(analytics.margins.oneRun.wins, analytics.margins.oneRun.losses)})</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-600">2~4점차 승부</span>
+                    <span className="font-mono font-extrabold text-slate-800">
+                      {analytics.margins.midMargin.wins}승 {analytics.margins.midMargin.losses}패{' '}
+                      <span className="text-blue-600">({formatWinRate(analytics.margins.midMargin.wins, analytics.margins.midMargin.losses)})</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-600">5점차+ 대승/대패</span>
+                    <span className="font-mono font-extrabold text-slate-800">
+                      <span className="text-blue-600">대승 {analytics.margins.blowout.wins}</span> ·{' '}
+                      <span className="text-rose-500">대패 {analytics.margins.blowout.losses}</span>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Consistency (StdDev & Range) */}
+                <div className="bg-white border border-slate-200/80 rounded-xl p-3 space-y-1.5 text-[11px]">
+                  <div className="font-bold text-slate-700 mb-1">공격·수비 일관성 (편차 / 범위)</div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">득점 범위 · 편차</span>
+                    <span className="font-mono font-bold text-slate-800">
+                      {analytics.consistency.minRunsFor}~{analytics.consistency.maxRunsFor}점
+                      {analytics.consistency.runsForStdDev !== null && (
+                        <span className="text-slate-400 font-normal ml-1">
+                          (SD {analytics.consistency.runsForStdDev.toFixed(1)})
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">실점 범위 · 편차</span>
+                    <span className="font-mono font-bold text-slate-800">
+                      {analytics.consistency.minRunsAgainst}~{analytics.consistency.maxRunsAgainst}점
+                      {analytics.consistency.runsAgainstStdDev !== null && (
+                        <span className="text-slate-400 font-normal ml-1">
+                          (SD {analytics.consistency.runsAgainstStdDev.toFixed(1)})
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400 py-6 text-center">점수 기록된 경기가 없습니다.</p>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* 4. Division Comparison + Monthly Trend (2-column on desktop) */}
@@ -938,7 +1449,7 @@ export default function SeasonAnalysisView({
                     <span>평균 득점 <strong className="text-slate-700 font-mono">{avgFor}</strong> · 평균 실점 <strong className="text-slate-700 font-mono">{avgAgainst}</strong></span>
                     {div.scoredGames > 0 && (
                       <span className={`font-mono font-bold ${div.runsFor - div.runsAgainst >= 0 ? 'text-blue-600' : 'text-rose-500'}`}>
-                        득실차 {div.runsFor - div.runsAgainst > 0 ? `+${div.runsFor - div.runsAgainst}` : div.runsFor - div.runsAgainst}
+                        경기당 {formatSigned((div.runsFor - div.runsAgainst) / div.scoredGames)} (총 {div.runsFor - div.runsAgainst > 0 ? `+${div.runsFor - div.runsAgainst}` : div.runsFor - div.runsAgainst})
                       </span>
                     )}
                   </div>
