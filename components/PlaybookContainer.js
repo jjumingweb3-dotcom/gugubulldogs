@@ -8,6 +8,7 @@ import FilterBar from './FilterBar';
 import VideoCard from './VideoCard';
 import VideoDetailModal from './VideoDetailModal';
 import TournamentSummaryView from './TournamentSummaryView';
+import SeasonAnalysisView from './SeasonAnalysisView';
 
 export default function PlaybookContainer({ initialVideos, initialTournaments = [] }) {
   // Log visit once per session
@@ -29,7 +30,7 @@ export default function PlaybookContainer({ initialVideos, initialTournaments = 
   }, []);
 
   // Client-side states for view mode, search and filtering
-  const [viewMode, setViewMode] = useState('list'); // 'list' | 'summary'
+  const [viewMode, setViewMode] = useState('list'); // 'list' | 'summary' | 'analysis'
   const [activeTab, setActiveTab] = useState('전체');
   const [isTournamentExpanded, setIsTournamentExpanded] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -185,31 +186,43 @@ export default function PlaybookContainer({ initialVideos, initialTournaments = 
       {/* Main Page Container */}
       <main className="max-w-6xl w-full mx-auto px-4 md:px-8 py-6 flex-grow space-y-6">
 
-        {/* View Switcher Bar ( 경기 영상 목록 vs 대회별 모아보기 ) */}
+        {/* View Switcher Bar ( 경기 영상 목록 vs 대회별 모아보기 vs 2026년 분석 ) */}
         <div className="flex items-center justify-between border-b border-slate-200 pb-3 gap-3">
           <div className="flex items-center p-1 bg-slate-100/80 border border-slate-200 rounded-2xl w-full sm:w-auto">
             <button
               onClick={() => setViewMode('list')}
-              className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs md:text-sm font-bold transition-all duration-200 cursor-pointer ${
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-sm font-bold whitespace-nowrap transition-all duration-200 cursor-pointer ${
                 viewMode === 'list'
                   ? 'bg-primary text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
               }`}
             >
-              <Play className="w-4 h-4 fill-current" />
+              <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current shrink-0" />
               <span>경기 영상 목록</span>
             </button>
 
             <button
               onClick={() => setViewMode('summary')}
-              className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs md:text-sm font-bold transition-all duration-200 cursor-pointer ${
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-sm font-bold whitespace-nowrap transition-all duration-200 cursor-pointer ${
                 viewMode === 'summary'
                   ? 'bg-primary text-white shadow-xs'
                   : 'text-slate-600 hover:text-primary hover:bg-slate-200/60'
               }`}
             >
-              <Trophy className="w-4 h-4" />
+              <Trophy className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span>대회별 모아보기</span>
+            </button>
+
+            <button
+              onClick={() => setViewMode('analysis')}
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-sm font-bold whitespace-nowrap transition-all duration-200 cursor-pointer ${
+                viewMode === 'analysis'
+                  ? 'bg-primary text-white shadow-xs'
+                  : 'text-slate-600 hover:text-primary hover:bg-slate-200/60'
+              }`}
+            >
+              <BarChart2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>2026년 분석</span>
             </button>
           </div>
         </div>
@@ -222,6 +235,16 @@ export default function PlaybookContainer({ initialVideos, initialTournaments = 
             selectedTournament={selectedTournament}
             onSelectTournament={(t) => setSelectedTournament(t)}
             onSelectVideo={(v) => setSelectedVideo(v)}
+          />
+        ) : viewMode === 'analysis' ? (
+          /* View Mode 2: 2026 Season Analysis Report View */
+          <SeasonAnalysisView
+            videos={initialVideos}
+            onSelectVideo={(v) => setSelectedVideo(v)}
+            onJumpToTournament={(t) => {
+              setSelectedTournament(t);
+              setViewMode('summary');
+            }}
           />
         ) : (
           /* View Mode 2: Standard Video Card List View */
